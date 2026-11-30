@@ -11,15 +11,7 @@ const upstreamToken = process.env.UPSTREAM_TOKEN;
 const author = (process.env.COMMENT_AUTHOR || "").trim().toLowerCase();
 const queueLabel = (process.env.QUEUE_LABEL || "followup/pending").trim();
 const timeZone = (process.env.TIMEZONE || "Asia/Shanghai").trim();
-const dailyLimit = positiveInt(process.env.DAILY_LIMIT, 10);
-const slotLimit = positiveInt(process.env.SLOT_LIMIT, 5);
-const threshold = positiveInt(process.env.THRESHOLD, 20);
 const dryRun = String(process.env.DRY_RUN || "false").toLowerCase() === "true";
-
-function positiveInt(value, fallback) {
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
 
 if (!upstreamToken) {
   core.setFailed(
@@ -66,27 +58,19 @@ const localDateFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone,
   year: "numeric",
   month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  hourCycle: "h23"
+  day: "2-digit"
 });
 
-function localDateParts(value) {
+function localDate(value) {
   const parts = localDateFormatter.formatToParts(new Date(value));
   const result = {};
   for (const part of parts) {
     if (part.type !== "literal") result[part.type] = part.value;
   }
-  return {
-    date: `${result.year}-${result.month}-${result.day}`,
-    hour: Number(result.hour)
-  };
+  return `${result.year}-${result.month}-${result.day}`;
 }
 
 const now = new Date();
-const nowParts = localDateParts(now);
-const today = nowParts.date;
-const currentSlot = nowParts.hour < 12 ? "morning" : "evening";
 
 const upstreamHeaders = {
   Authorization: `Bearer ${upstreamToken}`,
@@ -245,10 +229,6 @@ function upstreamIssueUrl(number) {
   return `https://github.com/${UPSTREAM_REPO}/issues/${number}`;
 }
 
-function postedDate(value) {
-  return localDateParts(value).date;
-}
-
 function ageDays(value) {
   const age = now.getTime() - timeMs(value);
   return Math.max(0, Math.floor(age / 86400000));
@@ -257,7 +237,7 @@ function ageDays(value) {
 function pendingRow(item) {
   return `| [#${item.local}](${localIssueUrl(item.issue)}) | ` +
     `[#${item.upstream}](${upstreamIssueUrl(item.upstream)}) | ` +
-    `${postedDate(item.sentAt)} | ${ageDays(item.sentAt)}d |`;
+    `${localDate(item.sentAt)} | ${ageDays(item.sentAt)}d |`;
 }
 
 function outboxRow(item) {
@@ -265,23 +245,14 @@ function outboxRow(item) {
     `[#${item.upstream}](${upstreamIssueUrl(item.upstream)}) |`;
 }
 
-function renderBody(gate, pending, outbox, trackNumber, tableCap, stateCap) {
+function renderBody(counts, pending, outbox, trackNumber, tableCap, stateCap) {
   const shownPending = pending.slice(0, tableCap);
   const shownOutbox = outbox.slice(0, tableCap);
   const state = {
     schema: "llvm-issue-review/followup-queue/v1",
     generated_at: now.toISOString(),
     timezone: timeZone,
-    date: today,
-    slot: currentSlot,
-    limits: { daily: dailyLimit, slot: slotLimit, backlog: threshold },
-    usage: { today: gate.sentToday, slot: gate.sentSlot },
-    remaining: {
-      today: Math.max(0, dailyLimit - gate.sentToday),
-      slot: Math.max(0, slotLimit - gate.sentSlot)
-    },
-    counts: gate.counts,
-    gate: { status: gate.status, allowed: gate.allowed, reason: gate.reason },
+    counts,
     outbox: outbox.slice(0, stateCap).map((item) => [
       item.local,
       item.upstream
@@ -303,7 +274,7 @@ function renderBody(gate, pending, outbox, trackNumber, tableCap, stateCap) {
         "| --- | --- | --- | --- |",
         ...shownPending.map(pendingRow)
       ].join("\n")
-    : "_No pending issues._";
+    : "_No posted issue is waiting for a maintainer follow-up._";
 
   const outboxTable = shownOutbox.length
     ? [
@@ -311,7 +282,7 @@ function renderBody(gate, pending, outbox, trackNumber, tableCap, stateCap) {
         "| --- | --- |",
         ...shownOutbox.map(outboxRow)
       ].join("\n")
-    : "_No approved-but-unposted issues._";
+    : "_No approved issue is waiting to be posted._";
 
   const pendingMore =
     pending.length > shownPending.length
@@ -329,28 +300,25 @@ function renderBody(gate, pending, outbox, trackNumber, tableCap, stateCap) {
   return `${TRACKING_MARKER}
 ${STATE_PREFIX}${stateJson} -->
 
-# Follow-up queue and posting budget
+# Unscreened follow-up queue
 
-Updated ${now.toISOString()} (${timeZone}). This is the single queue for
-"approved but not posted" and "posted but no maintainer follow-up".
+Updated ${now.toISOString()} (${timeZone}).
 
-- Gate: **${gate.status.toUpperCase()}** — can post **${gate.allowed}** now.
-- Reason: ${gate.reason}
-- Pool: **${pending.length}** pending / backlog limit **${threshold}**.
-- Outbox: **${outbox.length}** approved issue(s) without a review comment.
-- Today: **${gate.sentToday}/${dailyLimit}** posts; ${currentSlot} slot:
-  **${gate.sentSlot}/${slotLimit}**.
-- Checked: ${gate.counts.scanned} open issue(s); followed:
-  ${gate.counts.followed}; legacy/manual: ${gate.counts.legacy};
-  upstream closed: ${gate.counts.upstream_closed}; errors:
-  ${gate.counts.failed}.
+- **Needs screening:** **${pending.length}** posted review comment(s) with no
+  later maintainer follow-up.
+- **Approved, not posted:** **${outbox.length}** issue(s).
+- **Already followed:** **${counts.followed}** issue(s).
+- Checked: ${counts.scanned} open issue(s); legacy/manual:
+  ${counts.legacy}; upstream closed: ${counts.upstream_closed}; errors:
+  ${counts.failed}.
 
 The \`${queueLabel}\` label is the in-flight pool. A maintainer comment
 (\`OWNER\`, \`MEMBER\`, or \`COLLABORATOR\`) after the latest
 \`llvm-repro-witness-comment\` comment removes an issue from the pool.
-Approval labels are never removed by this workflow.
+This workflow only reports the queue; it does not post upstream comments and
+does not enforce a posting rate. Review pacing stays manual.
 
-## Pending follow-up
+## Needs screening
 
 ${pendingTable}${pendingMore}
 
@@ -358,17 +326,13 @@ ${pendingTable}${pendingMore}
 
 ${outboxTable}${outboxMore}
 
-## How the gate works
+## What counts as screened
 
-The gate allows at most **${dailyLimit}** posts per day and **${slotLimit}**
-per half-day (local time). It also reserves room for the backlog:
-\`allowed = min(daily remaining, slot remaining, ${threshold} - pending, outbox)\`.
-When pending reaches **${threshold}**, \`allowed\` becomes 0 until maintainers
-catch up.
+An upstream issue is screened when someone with an \`OWNER\`, \`MEMBER\`, or
+\`COLLABORATOR\` association comments after the reviewer's latest
+\`llvm-repro-witness-comment\` comment. Bot comments do not count.
 
-Machine-readable state is in the HTML comment at the top of ${trackingLink};
-future publishing automation should read \`gate.allowed\` instead of posting
-blindly.
+Machine-readable state is in the HTML comment at the top of ${trackingLink}.
 `;
 }
 
@@ -399,11 +363,7 @@ const closedQueueIssues = allIssues.filter(
 
 const pending = [];
 const outbox = [];
-const followed = [];
-const legacy = [];
 const failures = [];
-const todayNumbers = new Set();
-const slotNumbers = new Set();
 
 const counts = {
   scanned: 0,
@@ -420,7 +380,6 @@ const counts = {
   failed: 0
 };
 
-// Closed local issues that still carry the pool label are no longer in-flight.
 for (const issue of closedQueueIssues) {
   counts.closed_queue_cleaned += 1;
   if (!dryRun) {
@@ -484,16 +443,6 @@ for (const issue of openIssues) {
     const comments = await fetchUpstreamComments(upstream);
     const marked = reviewComments(comments);
 
-    for (const comment of marked) {
-      const parts = localDateParts(comment.created_at);
-      if (parts.date === today) {
-        todayNumbers.add(upstreamNumber);
-        if ((parts.hour < 12 ? "morning" : "evening") === currentSlot) {
-          slotNumbers.add(upstreamNumber);
-        }
-      }
-    }
-
     if (marked.length === 0) {
       if (hasLabel(issue, queueLabel) && !dryRun) {
         if (await removeQueueLabel(issue)) counts.queue_label_removed += 1;
@@ -501,7 +450,6 @@ for (const issue of openIssues) {
 
       if (hasLabel(issue, "commented")) {
         counts.legacy += 1;
-        legacy.push(issue.number);
         continue;
       }
 
@@ -524,12 +472,6 @@ for (const issue of openIssues) {
 
     if (follow) {
       counts.followed += 1;
-      followed.push({
-        local: issue.number,
-        upstream: upstreamNumber,
-        follow: follow.user?.login || "maintainer"
-      });
-
       if (hasLabel(issue, queueLabel) && !dryRun) {
         if (await removeQueueLabel(issue)) counts.queue_label_removed += 1;
       }
@@ -557,66 +499,12 @@ for (const issue of openIssues) {
 pending.sort((a, b) => timeMs(a.sentAt) - timeMs(b.sentAt));
 outbox.sort((a, b) => a.local - b.local);
 
-const sentToday = todayNumbers.size;
-const sentSlot = slotNumbers.size;
-const dailyRemaining = Math.max(0, dailyLimit - sentToday);
-const slotRemaining = Math.max(0, slotLimit - sentSlot);
-const backlogRoom = Math.max(0, threshold - pending.length);
-
-let status = "open";
-let allowed = 0;
-let reason = "";
-
-if (pending.length >= threshold) {
-  status = "backlog";
-  reason =
-    `${pending.length} pending issue(s) reached the backlog limit of ` +
-    `${threshold}; wait for maintainers to catch up.`;
-} else if (dailyRemaining === 0) {
-  status = "daily-quota";
-  reason = `Daily posting quota is exhausted (${sentToday}/${dailyLimit}).`;
-} else if (slotRemaining === 0) {
-  status = "slot-quota";
-  reason =
-    `${currentSlot} posting quota is exhausted (${sentSlot}/${slotLimit}).`;
-} else if (outbox.length === 0) {
-  status = "empty-outbox";
-  reason = "No approved issue is waiting to be posted.";
-} else {
-  allowed = Math.min(
-    dailyRemaining,
-    slotRemaining,
-    backlogRoom,
-    outbox.length
-  );
-  if (allowed === 0) status = "backlog";
-  reason =
-    `Quota ${dailyRemaining}/${slotRemaining} remaining today/this slot; ` +
-    `backlog room ${backlogRoom}; outbox ${outbox.length}.`;
-}
-
-const gate = {
-  status,
-  allowed,
-  reason,
-  sentToday,
-  sentSlot,
-  counts
-};
-
-let body = renderBody(
-  gate,
-  pending,
-  outbox,
-  tracking?.number,
-  200,
-  500
-);
+let body = renderBody(counts, pending, outbox, tracking?.number, 200, 500);
 if (body.length > 60000) {
-  body = renderBody(gate, pending, outbox, tracking?.number, 50, 50);
+  body = renderBody(counts, pending, outbox, tracking?.number, 50, 50);
 }
 if (body.length > 60000) {
-  body = renderBody(gate, pending, outbox, tracking?.number, 0, 0);
+  body = renderBody(counts, pending, outbox, tracking?.number, 0, 0);
 }
 
 let trackingNumber = tracking?.number || null;
@@ -643,7 +531,7 @@ if (!dryRun) {
       const created = await github.rest.issues.create({
         owner,
         repo,
-        title: "Follow-up queue and posting budget",
+        title: "Unscreened follow-up queue",
         body
       });
       trackingNumber = created.data.number;
@@ -656,22 +544,16 @@ if (!dryRun) {
   }
 }
 
-core.setOutput("gate", gate.status);
-core.setOutput("allowed", String(gate.allowed));
-core.setOutput("pool_count", String(pending.length));
+core.setOutput("pending_count", String(pending.length));
 core.setOutput("outbox_count", String(outbox.length));
-core.setOutput("remaining", String(Math.min(dailyRemaining, slotRemaining)));
+core.setOutput("followed_count", String(counts.followed));
 
 const summary = [
-  `Gate: **${gate.status}**`,
-  `Allowed now: **${gate.allowed}**`,
-  `Pending pool: **${pending.length}** / ${threshold}`,
+  `Needs screening: **${pending.length}**`,
   `Approved not posted: **${outbox.length}**`,
-  `Today: **${sentToday}/${dailyLimit}**; ${currentSlot}: ` +
-    `**${sentSlot}/${slotLimit}**`,
-  `Checked ${counts.scanned}; followed ${counts.followed}; legacy ` +
-    `${counts.legacy}; upstream closed ${counts.upstream_closed}; errors ` +
-    `${counts.failed}.`,
+  `Already followed: **${counts.followed}**`,
+  `Checked ${counts.scanned}; legacy ${counts.legacy}; upstream closed ` +
+    `${counts.upstream_closed}; errors ${counts.failed}.`,
   trackingNumber ? `Tracking issue: #${trackingNumber}` : "Tracking issue: dry run"
 ].join("\n");
 
