@@ -34,10 +34,40 @@ Labels are listed alphabetically, so each group has its own prefix:
 - `approved` means at least two distinct reviewers commented `approve`.
 - `commented` means the reviewer has commented on the upstream LLVM issue.
 - `pre-sent` and `suspend` record review state.
+- `followup/pending` means a review comment was posted upstream and no
+  maintainer has followed up after it yet.
 
 `category` labels are synced by `.github/workflows/sync-upstream-labels.yml`,
-`approved` and `commented` by their own workflows, and labels are never removed
-automatically.
+`approved` and `commented` by their own workflows, and `followup/pending` by
+`.github/workflows/followup-queue.yml`. The sync workflows never remove labels
+automatically; the queue workflow only removes `followup/pending` when an issue
+leaves the pool.
+
+## Follow-up queue and posting budget
+
+`.github/workflows/followup-queue.yml` runs at 08:17 and 20:17 Asia/Shanghai
+(00:17 and 12:17 UTC) and can also be started manually. It maintains one
+tracking issue, "Follow-up queue and posting budget", which lists:
+
+- the outbox: open issues with `approved` but no posted review comment;
+- the pending pool: open issues whose latest `llvm-repro-witness-comment`
+  comment has no later comment from an LLVM `OWNER`, `MEMBER`, or
+  `COLLABORATOR`;
+- the current gate: how many new upstream posts are allowed now.
+
+The gate allows at most 10 posts per day and 5 per half-day (morning/evening),
+and stops new posts when 20 or more issues are waiting for a maintainer
+follow-up. It also reserves backlog capacity:
+
+```
+allowed = min(daily remaining, slot remaining, 20 - pending, outbox)
+```
+
+The machine-readable state is in the tracking issue's
+`followup-queue-state` HTML comment. A publishing workflow can call this
+workflow with `workflow_call` and read its `gate` and `allowed` outputs.
+
+This workflow only tracks and labels; it does not post upstream comments.
 
 ## Review checklist
 
