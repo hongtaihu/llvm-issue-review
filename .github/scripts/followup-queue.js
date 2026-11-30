@@ -2,6 +2,7 @@ module.exports = async ({ github, context, core }) => {
 const UPSTREAM_REPO = "llvm/llvm-project";
 const API = "https://api.github.com";
 const TRACKING_MARKER = "<!-- llvm-issue-review-followup-queue -->";
+const TRACKING_TITLE = "Unscreened frontend follow-up queue";
 const STATE_PREFIX = "<!-- followup-queue-state:";
 const REVIEW_MARKER = "llvm-repro-witness-comment:";
 const MAINTAINER_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
@@ -11,6 +12,7 @@ const { owner, repo } = context.repo;
 const upstreamToken = process.env.UPSTREAM_TOKEN;
 const author = (process.env.COMMENT_AUTHOR || "").trim().toLowerCase();
 const queueLabel = (process.env.QUEUE_LABEL || "followup/pending").trim();
+const frontendLabel = (process.env.FRONTEND_LABEL || "upstream/frontend").trim();
 const timeZone = (process.env.TIMEZONE || "Asia/Shanghai").trim();
 const dryRun = String(process.env.DRY_RUN || "false").toLowerCase() === "true";
 
@@ -41,6 +43,10 @@ function hasLabel(issue, name) {
 
 function hasSuspendLabel(issue) {
   return labelsOf(issue).some((item) => item.toLowerCase().startsWith("suspend/"));
+}
+
+function isFrontend(issue) {
+  return hasLabel(issue, frontendLabel);
 }
 
 function getUpstreamNumber(body) {
@@ -191,7 +197,7 @@ async function ensureQueueLabel() {
       name: queueLabel,
       color: "fbca04",
       description:
-        "Posted upstream; no LLVM maintainer follow-up after the review comment"
+        "Frontend review posted; no LLVM maintainer follow-up after the review comment"
     });
   } catch (error) {
     if (error.status !== 422) throw error;
@@ -305,7 +311,7 @@ function renderBody(counts, pending, outbox, trackNumber, tableCap, stateCap) {
   return `${TRACKING_MARKER}
 ${STATE_PREFIX}${stateJson} -->
 
-# Unscreened follow-up queue
+# ${TRACKING_TITLE}
 
 Updated ${now.toISOString()} (${timeZone}).
 
@@ -313,11 +319,13 @@ Updated ${now.toISOString()} (${timeZone}).
   later maintainer follow-up.
 - **Approved, not posted:** **${outbox.length}** issue(s).
 - **Already followed:** **${counts.followed}** issue(s).
-- Checked: ${counts.scanned} open issue(s); legacy/manual:
+- Checked: ${counts.scanned} open issue(s), ${counts.frontend} frontend,
+  ${counts.non_frontend} skipped as non-frontend; legacy/manual:
   ${counts.legacy}; upstream closed: ${counts.upstream_closed}; errors:
   ${counts.failed}.
 
-The \`${queueLabel}\` label is the in-flight pool. A maintainer comment
+Only issues carrying \`${frontendLabel}\` enter this queue. The
+\`${queueLabel}\` label is the in-flight pool. A maintainer comment
 (\`OWNER\`, \`MEMBER\`, or \`COLLABORATOR\`) after the latest
 \`llvm-repro-witness-comment\` comment removes an issue from the pool.
 This workflow only reports the queue; it does not post upstream comments and
@@ -372,6 +380,8 @@ const failures = [];
 
 const counts = {
   scanned: 0,
+  frontend: 0,
+  non_frontend: 0,
   no_link: 0,
   draft: 0,
   outbox: 0,
@@ -399,6 +409,21 @@ for (const issue of closedQueueIssues) {
 
 for (const issue of openIssues) {
   counts.scanned += 1;
+
+  if (!isFrontend(issue)) {
+    counts.non_frontend += 1;
+    if (hasLabel(issue, queueLabel) && !dryRun) {
+      try {
+        if (await removeQueueLabel(issue)) counts.queue_label_removed += 1;
+      } catch (error) {
+        counts.failed += 1;
+        failures.push(`#${issue.number}: ${error.message}`);
+      }
+    }
+    continue;
+  }
+
+  counts.frontend += 1;
   const upstreamNumber = getUpstreamNumber(issue.body);
 
   if (!upstreamNumber) {
@@ -530,13 +555,14 @@ if (!dryRun) {
         owner,
         repo,
         issue_number: tracking.number,
+        title: TRACKING_TITLE,
         body
       });
     } else {
       const created = await github.rest.issues.create({
         owner,
         repo,
-        title: "Unscreened follow-up queue",
+        title: TRACKING_TITLE,
         body
       });
       trackingNumber = created.data.number;
@@ -557,8 +583,9 @@ const summary = [
   `Needs screening: **${pending.length}**`,
   `Approved not posted: **${outbox.length}**`,
   `Already followed: **${counts.followed}**`,
-  `Checked ${counts.scanned}; legacy ${counts.legacy}; upstream closed ` +
-    `${counts.upstream_closed}; errors ${counts.failed}.`,
+  `Checked ${counts.scanned} open, ${counts.frontend} frontend, ` +
+    `${counts.non_frontend} non-frontend; legacy ${counts.legacy}; ` +
+    `upstream closed ${counts.upstream_closed}; errors ${counts.failed}.`,
   trackingNumber ? `Tracking issue: #${trackingNumber}` : "Tracking issue: dry run"
 ].join("\n");
 
