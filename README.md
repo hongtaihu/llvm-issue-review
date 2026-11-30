@@ -43,31 +43,26 @@ Labels are listed alphabetically, so each group has its own prefix:
 automatically; the queue workflow only removes `followup/pending` when an issue
 leaves the pool.
 
-## Follow-up queue and posting budget
+## Unscreened follow-up queue
 
 `.github/workflows/followup-queue.yml` runs at 08:17 and 20:17 Asia/Shanghai
 (00:17 and 12:17 UTC) and can also be started manually. It maintains one
-tracking issue, "Follow-up queue and posting budget", which lists:
+tracking issue, "Unscreened follow-up queue", which lists:
 
-- the outbox: open issues with `approved` but no posted review comment;
-- the pending pool: open issues whose latest `llvm-repro-witness-comment`
+- needs screening: open issues whose latest `llvm-repro-witness-comment`
   comment has no later comment from an LLVM `OWNER`, `MEMBER`, or
   `COLLABORATOR`;
-- the current gate: how many new upstream posts are allowed now.
+- approved, not posted: open issues with `approved` but no posted review
+  comment;
+- already followed: issues that have received a maintainer follow-up.
 
-The gate allows at most 10 posts per day and 5 per half-day (morning/evening),
-and stops new posts when 20 or more issues are waiting for a maintainer
-follow-up. It also reserves backlog capacity:
-
-```
-allowed = min(daily remaining, slot remaining, 20 - pending, outbox)
-```
+The `followup/pending` label marks the in-flight pool. A maintainer comment
+after the latest review comment removes the label. The workflow only reports
+the queue: it does not post upstream comments and does not enforce a posting
+rate. Review pacing stays manual.
 
 The machine-readable state is in the tracking issue's
-`followup-queue-state` HTML comment. A publishing workflow can call this
-workflow with `workflow_call` and read its `gate` and `allowed` outputs.
-
-This workflow only tracks and labels; it does not post upstream comments.
+`followup-queue-state` HTML comment.
 
 ## Review checklist
 
