@@ -35,6 +35,7 @@ jobs:
       UPSTREAM_TOKEN: ${{ secrets.LLVM_READ_TOKEN || secrets.LLVM_READ_SECRET || secrets.UPSTREAM_GITHUB_TOKEN }}
       COMMENT_AUTHOR: ${{ vars.UPSTREAM_COMMENT_AUTHOR || github.repository_owner }}
       QUEUE_LABEL: ${{ vars.FOLLOWUP_QUEUE_LABEL || 'followup/pending' }}
+      FRONTEND_LABEL: ${{ vars.FOLLOWUP_FRONTEND_LABEL || 'upstream/frontend' }}
       TIMEZONE: ${{ vars.FOLLOWUP_TIMEZONE || 'Asia/Shanghai' }}
       DRY_RUN: ${{ inputs.dry_run || 'false' }}
     steps:
