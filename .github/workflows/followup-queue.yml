@@ -1,0 +1,90 @@
+name: Track follow-up pool and posting budget
+
+on:
+  workflow_call:
+    inputs:
+      threshold:
+        description: Pause when this many posted issues have no maintainer follow-up
+        required: false
+        type: number
+        default: 20
+      dry_run:
+        description: Report only; do not change labels or the tracking issue
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      gate:
+        description: open, backlog, daily-quota, slot-quota, or empty-outbox
+        value: ${{ jobs.followup_queue.outputs.gate }}
+      allowed:
+        description: Number of new upstream posts allowed right now
+        value: ${{ jobs.followup_queue.outputs.allowed }}
+      pool_count:
+        description: Posted review issues with no maintainer follow-up
+        value: ${{ jobs.followup_queue.outputs.pool_count }}
+      outbox_count:
+        description: Approved issues without an upstream review comment
+        value: ${{ jobs.followup_queue.outputs.outbox_count }}
+      remaining:
+        description: Remaining posts in the tighter of the daily and slot quotas
+        value: ${{ jobs.followup_queue.outputs.remaining }}
+  schedule:
+    - cron: "17 0 * * *"
+    - cron: "17 12 * * *"
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/followup-queue.yml
+      - .github/scripts/followup-queue.js
+      - README.md
+  workflow_dispatch:
+    inputs:
+      threshold:
+        description: Pause when this many posted issues have no maintainer follow-up
+        required: false
+        default: "20"
+        type: string
+      dry_run:
+        description: Report only; do not change labels or the tracking issue
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: followup-queue
+  cancel-in-progress: false
+
+jobs:
+  followup_queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      gate: ${{ steps.queue.outputs.gate }}
+      allowed: ${{ steps.queue.outputs.allowed }}
+      pool_count: ${{ steps.queue.outputs.pool_count }}
+      outbox_count: ${{ steps.queue.outputs.outbox_count }}
+      remaining: ${{ steps.queue.outputs.remaining }}
+    env:
+      UPSTREAM_TOKEN: ${{ secrets.LLVM_READ_TOKEN || secrets.LLVM_READ_SECRET || secrets.UPSTREAM_GITHUB_TOKEN }}
+      COMMENT_AUTHOR: ${{ vars.UPSTREAM_COMMENT_AUTHOR || github.repository_owner }}
+      QUEUE_LABEL: ${{ vars.FOLLOWUP_QUEUE_LABEL || 'followup/pending' }}
+      TIMEZONE: ${{ vars.FOLLOWUP_TIMEZONE || 'Asia/Shanghai' }}
+      DAILY_LIMIT: ${{ vars.FOLLOWUP_DAILY_LIMIT || '10' }}
+      SLOT_LIMIT: ${{ vars.FOLLOWUP_SLOT_LIMIT || '5' }}
+      THRESHOLD: ${{ inputs.threshold || vars.FOLLOWUP_BACKLOG_LIMIT || '20' }}
+      DRY_RUN: ${{ inputs.dry_run || 'false' }}
+    steps:
+      - uses: actions/github-script@v7
+        id: queue
+        with:
+          retries: 3
+          script: |
+            const run = require(
+              `${process.env.GITHUB_WORKSPACE}/.github/scripts/followup-queue.js`
+            );
+            await run({ github, context, core });
