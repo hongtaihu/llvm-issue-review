@@ -34,8 +34,8 @@ Labels are listed alphabetically, so each group has its own prefix:
 - `approved` means at least two distinct reviewers commented `approve`.
 - `commented` means the reviewer has commented on the upstream LLVM issue.
 - `pre-sent` and `suspend` record review state.
-- `followup/pending` means a review comment was posted upstream and no
-  maintainer has followed up after it yet.
+- `followup/pending` means a frontend review comment was posted upstream and
+  no maintainer has followed up after it yet.
 
 `category` labels are synced by `.github/workflows/sync-upstream-labels.yml`,
 `approved` and `commented` by their own workflows, and `followup/pending` by
@@ -43,16 +43,18 @@ Labels are listed alphabetically, so each group has its own prefix:
 automatically; the queue workflow only removes `followup/pending` when an issue
 leaves the pool.
 
-## Unscreened follow-up queue
+## Unscreened frontend follow-up queue
 
 `.github/workflows/followup-queue.yml` runs at 08:17 and 20:17 Asia/Shanghai
 (00:17 and 12:17 UTC) and can also be started manually. It maintains one
-tracking issue, "Unscreened follow-up queue", which lists:
+tracking issue, "Unscreened frontend follow-up queue". Only issues carrying
+the `upstream/frontend` label enter the queue; other issues are skipped before
+their upstream comments are queried. It lists:
 
-- needs screening: open issues whose latest `llvm-repro-witness-comment`
+- needs screening: open frontend issues whose latest `llvm-repro-witness-comment`
   comment has no later comment from an LLVM `OWNER`, `MEMBER`, or
   `COLLABORATOR`;
-- approved, not posted: open issues with `approved` but no posted review
+- approved, not posted: open frontend issues with `approved` but no posted review
   comment;
 - already followed: issues that have received a maintainer follow-up.
 
