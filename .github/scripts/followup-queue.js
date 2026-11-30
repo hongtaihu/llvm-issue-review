@@ -5,6 +5,7 @@ const TRACKING_MARKER = "<!-- llvm-issue-review-followup-queue -->";
 const STATE_PREFIX = "<!-- followup-queue-state:";
 const REVIEW_MARKER = "llvm-repro-witness-comment:";
 const MAINTAINER_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const BOT_LOGINS = new Set(["llvmbot", "github-actions"]);
 
 const { owner, repo } = context.repo;
 const upstreamToken = process.env.UPSTREAM_TOKEN;
@@ -153,7 +154,11 @@ function isAuthor(comment) {
 
 function isBot(comment) {
   const login = (comment.user?.login || "").toLowerCase();
-  return comment.user?.type === "Bot" || login.endsWith("[bot]");
+  return (
+    comment.user?.type === "Bot" ||
+    login.endsWith("[bot]") ||
+    BOT_LOGINS.has(login)
+  );
 }
 
 function isMaintainer(comment) {
