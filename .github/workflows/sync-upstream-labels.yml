@@ -205,29 +205,7 @@ jobs:
               return { added: missing.length };
             }
 
-            if (context.eventName === "workflow_dispatch") {
-              const rawIssueNumber = (
-                context.payload.inputs?.issue_number || ""
-              ).trim();
-
-              if (rawIssueNumber) {
-                const issueNumber = Number(rawIssueNumber);
-
-                if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
-                  core.setFailed(`Invalid issue number: ${rawIssueNumber}`);
-                  return;
-                }
-
-                const { data: issue } = await github.rest.issues.get({
-                  owner,
-                  repo,
-                  issue_number: issueNumber
-                });
-
-                await syncIssue(issue);
-                return;
-              }
-
+            async function syncAllIssues() {
               const issues = await github.paginate(
                 github.rest.issues.listForRepo,
                 {
@@ -265,7 +243,35 @@ jobs:
                   `${failed} issue(s) failed. Re-run after fixing the errors.`
                 );
               }
+            }
 
+            if (
+              context.eventName === "workflow_dispatch" ||
+              context.eventName === "schedule"
+            ) {
+              const rawIssueNumber = (
+                context.payload.inputs?.issue_number || ""
+              ).trim();
+
+              if (rawIssueNumber) {
+                const issueNumber = Number(rawIssueNumber);
+
+                if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
+                  core.setFailed(`Invalid issue number: ${rawIssueNumber}`);
+                  return;
+                }
+
+                const { data: issue } = await github.rest.issues.get({
+                  owner,
+                  repo,
+                  issue_number: issueNumber
+                });
+
+                await syncIssue(issue);
+                return;
+              }
+
+              await syncAllIssues();
               return;
             }
 
